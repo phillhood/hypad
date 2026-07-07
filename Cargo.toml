@@ -1,0 +1,32 @@
+[package]
+name = "shypad"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight, glassy Wayland-native markdown sticky notes for Hyprland"
+license = "MIT"
+repository = "https://github.com/phillhood/shypad"
+
+[lib]
+name = "shypad"
+path = "src/lib.rs"
+
+[[bin]]
+name = "shypad"
+path = "src/main.rs"
+
+[dependencies]
+# --- Phase A: pure core (no GTK) ---
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+pulldown-cmark = "0.12"
+uuid = { version = "1", features = ["v4"] }
+dirs = "5"
+
+# --- Phase B: GTK UI ---
+gtk4 = { version = "0.9", features = ["v4_10"] }
+gtk4-layer-shell = "0.5"
+clap = { version = "4", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3"
