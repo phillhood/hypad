@@ -1,48 +1,48 @@
-//! De-risk spike: a minimal translucent layer-shell window on Iced 0.14 +
-//! `iced_layershell`. This is throwaway — it only answers the go/no-go question
-//! for the Iced pivot: does GPU glass render on this Hyprland?
+//! De-risk spike #2: can we drag a layer surface smoothly by updating its
+//! margins? Layer surfaces have no compositor-driven move, so a note is moved
+//! by emitting `MarginChange` ourselves. The catch is that iced reports the
+//! cursor in *surface-local* coordinates, and the surface moves under the
+//! pointer while we drag — a feedback loop.
 //!
-//! Two checks, both by eye (grim lies about transparency — see the
-//! `shypad-gtk4-transparency` memory):
-//!   1. TRANSPARENCY (the app's own job): the window background is
-//!      `Color::TRANSPARENT`; the note fills only the centre, leaving a
-//!      transparent gutter. You should see the desktop through the gutter and
-//!      the rounded corners. If the gutter is black/opaque, wgpu's alpha mode
-//!      is wrong and the pivot's core premise fails.
-//!   2. BLUR (the compositor's job): add a Hyprland layer rule matching the
-//!      `shypad` namespace and the translucent note should frost. Blur is a
-//!      compositor capability, not the toolkit's — this only confirms the rule
-//!      lands on an iced layer surface.
+//! Stable math used here: keep `grab` = the cursor-local position at press,
+//! fixed for the whole drag, and each frame set
+//!     margins += (cursor_local - grab)
+//! onto the *current* margins. That converges in one step (when the grabbed
+//! point returns under the cursor the delta is zero), where the naive
+//! `origin + (cursor - grab)` oscillates.
 //!
-//! Run:  cargo run --example iced_spike
-//! Quit: Ctrl-C in the terminal.
+//! Run:  cargo run --example iced_spike     (drag the ⠿ grip, bottom-right)
+//! Quit: Ctrl-C.
 
-use iced::widget::{column, container, text};
-use iced::{Background, Border, Color, Element, Length, Task, Theme};
+use iced::widget::{column, container, stack, text};
+use iced::{
+    alignment, event, mouse, Background, Border, Color, Element, Event, Length, Task, Theme,
+};
 use iced_layershell::build_pattern::application;
 use iced_layershell::reexport::Anchor;
 use iced_layershell::settings::{LayerShellSettings, StartMode};
 use iced_layershell::{to_layer_message, Settings};
 
+const W: f32 = 360.0;
+const H: f32 = 280.0;
+const INIT_X: i32 = 80;
+const INIT_Y: i32 = 80;
+
 fn main() -> Result<(), iced_layershell::Error> {
-    // Optionally pin to a named output (e.g. `cargo run --example iced_spike -- DP-1`);
-    // otherwise land on the active output. Multi-monitor placement was a GTK trap.
     let start_mode = match std::env::args().nth(1) {
         Some(output) => StartMode::TargetScreen(output),
         None => StartMode::Active,
     };
 
-    application(Spike::default, namespace, update, view)
+    application(initial, namespace, update, view)
         .style(window_style)
+        .subscription(subscription)
         .settings(Settings {
             layer_settings: LayerShellSettings {
-                size: Some((360, 280)),
-                // 0 = float over other content; don't reserve screen space.
+                size: Some((W as u32, H as u32)),
                 exclusive_zone: 0,
                 anchor: Anchor::Top | Anchor::Left,
-                // (top, right, bottom, left) — nudge off the corner so the
-                // transparent gutter is unmistakable against the desktop.
-                margin: (80, 0, 0, 80),
+                margin: (INIT_Y, 0, 0, INIT_X), // (top, right, bottom, left)
                 start_mode,
                 ..Default::default()
             },
@@ -51,52 +51,115 @@ fn main() -> Result<(), iced_layershell::Error> {
         .run()
 }
 
-#[derive(Default)]
-struct Spike;
+struct Spike {
+    x: i32,                   // current left margin
+    y: i32,                   // current top margin
+    cursor: (f32, f32),       // last cursor position (surface-local)
+    grab: Option<(f32, f32)>, // cursor-local at press; fixed during a drag
+}
+
+fn initial() -> Spike {
+    Spike {
+        x: INIT_X,
+        y: INIT_Y,
+        cursor: (0.0, 0.0),
+        grab: None,
+    }
+}
 
 #[to_layer_message]
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 enum Message {
-    Noop,
+    Event(Event),
 }
 
 fn namespace() -> String {
-    // Must be "shypad" so the Hyprland blur layer rule can target it.
     String::from("shypad")
 }
 
-fn update(_state: &mut Spike, _message: Message) -> Task<Message> {
-    Task::none()
+fn subscription(_: &Spike) -> iced::Subscription<Message> {
+    event::listen().map(Message::Event)
 }
 
-fn view(_state: &Spike) -> Element<'_, Message> {
-    let note = container(
-        column![
-            text("shypad").size(24),
-            text("iced 0.14 + layer-shell glass spike").size(13),
-            text("transparency: you should see the desktop in this gutter").size(12),
-            text("blur: the note frosts once the layerrule is set").size(12),
-        ]
-        .spacing(10),
-    )
-    .padding(20)
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .style(note_style);
+/// The grip hit region: a generous bottom-right zone that covers the visible grip.
+fn in_grip(cursor: (f32, f32)) -> bool {
+    cursor.0 >= W - 120.0 && cursor.1 >= H - 80.0
+}
 
-    // Transparent outer container leaves a gutter around the note — the
-    // clearest possible transparency signal.
+fn update(state: &mut Spike, message: Message) -> Task<Message> {
+    let Message::Event(event) = message else {
+        return Task::none();
+    };
+    match event {
+        Event::Mouse(mouse::Event::CursorMoved { position }) => {
+            // On-release drag: never move the surface mid-drag (that IS the
+            // feedback loop). Just track the cursor; the target is shown live in
+            // the readout and applied once on release.
+            state.cursor = (position.x, position.y);
+            Task::none()
+        }
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+            if in_grip(state.cursor) {
+                state.grab = Some(state.cursor);
+            }
+            Task::none()
+        }
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+            if let Some((gx, gy)) = state.grab.take() {
+                // The surface stayed put during the drag, so the cursor frame is
+                // stable and this delta is exact. One MarginChange, no loop.
+                state.x = (state.x + (state.cursor.0 - gx).round() as i32).max(0);
+                state.y = (state.y + (state.cursor.1 - gy).round() as i32).max(0);
+                return Task::done(Message::MarginChange((state.y, 0, 0, state.x)));
+            }
+            Task::none()
+        }
+        _ => Task::none(),
+    }
+}
+
+fn view(state: &Spike) -> Element<'_, Message> {
+    let body = column![
+        text("shypad").size(24),
+        text("grip-drag spike").size(13),
+        text("drag the ⠿ grip and release to place me").size(12),
+        text(match state.grab {
+            Some((gx, gy)) => {
+                let nx = (state.x + (state.cursor.0 - gx).round() as i32).max(0);
+                let ny = (state.y + (state.cursor.1 - gy).round() as i32).max(0);
+                format!("release to drop at ({}, {})", nx, ny)
+            }
+            None => format!("pos ({}, {})", state.x, state.y),
+        })
+        .size(11),
+    ]
+    .spacing(6);
+
+    let grip = container(text("⠿ drag").size(13)).padding(8).style(grip_style);
+    let grip_overlay = container(grip)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(alignment::Horizontal::Right)
+        .align_y(alignment::Vertical::Bottom);
+
+    let inner = stack![
+        container(body).width(Length::Fill).height(Length::Fill),
+        grip_overlay,
+    ];
+
+    let note = container(inner)
+        .padding(16)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(note_style);
+
     container(note)
-        .padding(28)
+        .padding(12)
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
 }
 
-/// Per-note glass: translucent fill + hairline light border + rounded corners.
-/// This is the toolkit-controlled part of "glass" that must look right on every
-/// platform, independent of compositor blur.
 fn note_style(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(Color::from_rgba8(0xe8, 0xc7, 0x66, 0.5))),
@@ -110,8 +173,18 @@ fn note_style(_theme: &Theme) -> container::Style {
     }
 }
 
-/// The window (layer surface) background itself is fully transparent. This is
-/// the wgpu-alpha-mode gate: if this doesn't take, nothing else matters.
+fn grip_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(Color::from_rgba8(0x16, 0x18, 0x1d, 0.22))),
+        border: Border {
+            radius: 8.0.into(),
+            ..Default::default()
+        },
+        text_color: Some(Color::from_rgb8(0x16, 0x18, 0x1d)),
+        ..Default::default()
+    }
+}
+
 fn window_style(_state: &Spike, theme: &Theme) -> iced::theme::Style {
     iced::theme::Style {
         background_color: Color::TRANSPARENT,
