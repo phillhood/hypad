@@ -1,6 +1,7 @@
 //! shypad entry point: daemon by default, CLI client for subcommands.
 
 mod app;
+mod note_view;
 mod render;
 
 fn main() {

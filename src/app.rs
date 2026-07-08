@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use iced::widget::{container, text};
+use iced::widget::{container, text, text_editor};
 use iced::window;
-use iced::{Background, Border, Color, Element, Length, Task, Theme};
+use iced::{Color, Element, Task, Theme};
 use iced_layershell::build_pattern::daemon;
 use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption};
 use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
@@ -23,12 +23,14 @@ pub enum Mode {
 pub struct NoteState {
     pub note: Note,
     pub mode: Mode,
+    pub editor: text_editor::Content,
 }
 
 pub struct App {
     config: Config,
     store: Store,
     notes: BTreeMap<window::Id, NoteState>,
+    last_press: Option<(window::Id, std::time::Instant)>,
 }
 
 #[to_layer_message(multi)]
@@ -39,6 +41,10 @@ pub enum Message {
     RegisterNote(window::Id, Note),
     ToggleTask(window::Id, usize),
     OpenLink(String),
+    MaybeEnterEdit(window::Id),
+    EnterEdit(window::Id),
+    EditAction(window::Id, text_editor::Action),
+    ExitEdit(window::Id),
 }
 
 impl App {
@@ -64,6 +70,7 @@ impl App {
                 config,
                 store,
                 notes: BTreeMap::new(),
+                last_press: None,
             },
             Task::batch(tasks),
         )
@@ -76,7 +83,8 @@ impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::RegisterNote(id, note) => {
-                self.notes.insert(id, NoteState { note, mode: Mode::View });
+                let editor = text_editor::Content::with_text(&note.body);
+                self.notes.insert(id, NoteState { note, mode: Mode::View, editor });
                 Task::none()
             }
             Message::WindowClosed(id) => {
@@ -93,13 +101,48 @@ impl App {
                 Task::none()
             }
             Message::OpenLink(_) => Task::none(),
+            Message::MaybeEnterEdit(id) => {
+                let now = std::time::Instant::now();
+                let is_double = matches!(
+                    self.last_press,
+                    Some((last_id, t)) if last_id == id && now.duration_since(t) < std::time::Duration::from_millis(400)
+                );
+                self.last_press = Some((id, now));
+                if is_double {
+                    self.last_press = None;
+                    return Task::done(Message::EnterEdit(id));
+                }
+                Task::none()
+            }
+            Message::EnterEdit(id) => {
+                if let Some(s) = self.notes.get_mut(&id) {
+                    s.editor = text_editor::Content::with_text(&s.note.body);
+                    s.mode = Mode::Edit;
+                }
+                Task::none()
+            }
+            Message::EditAction(id, action) => {
+                if let Some(s) = self.notes.get_mut(&id) {
+                    s.editor.perform(action);
+                }
+                Task::none()
+            }
+            Message::ExitEdit(id) => {
+                if let Some(s) = self.notes.get_mut(&id) {
+                    s.note.body = s.editor.text();
+                    s.note.modified = now_secs();
+                    let _ = self.store.save(&s.note);
+                    s.mode = Mode::View;
+                }
+                Task::none()
+            }
             _ => Task::none(),
         }
     }
 
     fn view(&self, id: window::Id) -> Element<'_, Message> {
         match self.notes.get(&id) {
-            Some(state) => note_body(state, id),
+            Some(state) => crate::note_view::note_chrome(state, id),
             None => container(text("")).into(),
         }
     }
@@ -110,6 +153,27 @@ impl App {
             text_color: theme.palette().text,
         }
     }
+
+    fn subscription(&self) -> iced::Subscription<Message> {
+        iced::event::listen_with(|event, _status, id| {
+            if let iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+                ..
+            }) = event
+            {
+                Some(Message::ExitEdit(id))
+            } else {
+                None
+            }
+        })
+    }
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 /// Like `Store::load_all`, but skips (and logs) any note file that fails to parse
@@ -141,35 +205,17 @@ fn new_layer_settings(note: &Note) -> NewLayerShellSettings {
         anchor: Anchor::Top | Anchor::Left,
         exclusive_zone: Some(0),
         margin: Some((note.y, 0, 0, note.x)), // (top,right,bottom,left)
-        keyboard_interactivity: KeyboardInteractivity::None,
+        keyboard_interactivity: KeyboardInteractivity::OnDemand,
         output_option: OutputOption::None,
         events_transparent: false,
         namespace: None,
     }
 }
 
-fn note_body(state: &NoteState, id: window::Id) -> Element<'_, Message> {
-    let fill = Color::from_rgba8(0xe8, 0xc7, 0x66, 0.5); // yellow@0.5 until color wiring lands
-    container(crate::render::view_body(&state.note.body, id))
-        .padding(16)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(move |_t| container::Style {
-            background: Some(Background::Color(fill)),
-            border: Border {
-                color: Color::from_rgba8(255, 255, 255, 0.16),
-                width: 1.0,
-                radius: 14.0.into(),
-            },
-            text_color: Some(Color::from_rgb8(0x16, 0x18, 0x1d)),
-            ..Default::default()
-        })
-        .into()
-}
-
 pub fn run() -> Result<(), iced_layershell::Error> {
     daemon(App::new, App::namespace, App::update, App::view)
         .style(App::style)
+        .subscription(App::subscription)
         .settings(Settings {
             layer_settings: LayerShellSettings {
                 start_mode: StartMode::Background,
