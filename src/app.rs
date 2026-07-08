@@ -216,6 +216,9 @@ impl App {
             }
             Message::ExitEdit(id) => {
                 if let Some(s) = self.notes.get_mut(&id) {
+                    if s.mode != Mode::Edit {
+                        return Task::none();
+                    }
                     s.note.body = s.editor.text();
                     s.note.modified = now_secs();
                     let _ = self.store.save(&s.note);
