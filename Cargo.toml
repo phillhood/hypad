@@ -15,7 +15,7 @@ name = "shypad"
 path = "src/main.rs"
 
 [dependencies]
-# --- Phase A: pure core (no GTK) ---
+# --- Pure core (toolkit-agnostic) ---
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
@@ -23,9 +23,11 @@ pulldown-cmark = "0.12"
 uuid = { version = "1", features = ["v4"] }
 dirs = "5"
 
-# --- Phase B: GTK UI ---
-gtk4 = { version = "0.9", features = ["v4_10"] }
-gtk4-layer-shell = "0.5"
+# --- Iced UI + layer-shell ---
+iced = { version = "0.14", features = ["thread-pool", "wgpu"] }
+iced_layershell = "0.18.1"
+
+# --- CLI ---
 clap = { version = "4", features = ["derive"] }
 
 [dev-dependencies]
