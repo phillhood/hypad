@@ -6,6 +6,7 @@
 
 pub mod config;
 pub mod geometry;
+pub mod ipc;
 pub mod markdown;
 pub mod note;
 pub mod store;
