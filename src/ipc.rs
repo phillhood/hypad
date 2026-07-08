@@ -44,11 +44,11 @@ pub fn socket_path() -> Result<PathBuf> {
     Ok(dir.join("shypad.sock"))
 }
 
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+
 /// Client: connect to a running daemon, send one command, return its reply.
 pub fn send(cmd: &Command) -> Result<Reply> {
-    use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixStream;
-
     let path = socket_path()?;
     let mut stream = UnixStream::connect(&path)
         .with_context(|| format!("connecting to {} (is the daemon running?)", path.display()))?;
@@ -58,6 +58,51 @@ pub fn send(cmd: &Command) -> Result<Reply> {
     let mut line = String::new();
     reader.read_line(&mut line)?;
     decode_reply(&line)
+}
+
+/// Daemon-side: bind the unix socket and stream decoded commands to the app.
+/// Each connection gets an immediate `Reply::Ok` (v1 simplification per the
+/// plan: `List` doesn't wait for a real ids snapshot from `App` state).
+pub fn listen_stream() -> impl iced::futures::Stream<Item = Command> {
+    use iced::futures::SinkExt;
+
+    iced::stream::channel(100, async move |mut sender| {
+        let Ok(path) = socket_path() else { return };
+        let _ = std::fs::remove_file(&path); // clear a stale socket from a crashed prior run
+        let Ok(listener) = UnixListener::bind(&path) else { return }; // socket busy: a live daemon owns it
+
+        // UnixListener::accept blocks, so run it on a dedicated OS thread and
+        // relay into the async Sender via a std::sync::mpsc bridge.
+        let (relay_tx, relay_rx) = std::sync::mpsc::channel::<Command>();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                handle_client(stream, &relay_tx);
+            }
+        });
+
+        loop {
+            match relay_rx.recv() {
+                Ok(cmd) => {
+                    if sender.send(cmd).await.is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    })
+}
+
+fn handle_client(mut stream: UnixStream, relay_tx: &std::sync::mpsc::Sender<Command>) {
+    let Ok(cloned) = stream.try_clone() else { return };
+    let mut reader = BufReader::new(cloned);
+    let mut line = String::new();
+    if reader.read_line(&mut line).is_err() || line.is_empty() {
+        return;
+    }
+    let Ok(cmd) = decode_command(&line) else { return };
+    let _ = relay_tx.send(cmd);
+    let _ = stream.write_all(encode(&Reply::Ok).as_bytes());
 }
 
 #[cfg(test)]

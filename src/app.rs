@@ -12,6 +12,7 @@ use iced_layershell::to_layer_message;
 
 use shypad::config::Config;
 use shypad::geometry;
+use shypad::ipc::Command;
 use shypad::note::Note;
 use shypad::store::Store;
 
@@ -50,6 +51,10 @@ pub struct App {
     /// Latest cursor position (surface-local) reported by the global mouse
     /// subscription — seeds grip `on_press` messages that can't capture it.
     last_cursor: (f32, f32),
+    /// True while all note surfaces are stashed (hidden). Toggled by IPC.
+    hidden: bool,
+    /// Notes stashed away while hidden, restored on show.
+    stashed: Vec<Note>,
 }
 
 #[to_layer_message(multi)]
@@ -78,6 +83,8 @@ pub enum Message {
     CursorMoved(window::Id, (f32, f32)),
     /// Internal plumbing: left button released (ends an active drag/resize).
     LeftReleased(window::Id),
+    /// A command arriving from the CLI over the IPC socket.
+    Ipc(Command),
 }
 
 impl App {
@@ -105,6 +112,8 @@ impl App {
                 notes: BTreeMap::new(),
                 last_press: None,
                 last_cursor: (0.0, 0.0),
+                hidden: false,
+                stashed: Vec::new(),
             },
             Task::batch(tasks),
         )
@@ -128,6 +137,31 @@ impl App {
             modified: now,
             body: String::new(),
         }
+    }
+
+    fn hide(&mut self) -> Task<Message> {
+        if self.hidden {
+            return Task::none();
+        }
+        self.hidden = true;
+        self.stashed = self.notes.values().map(|s| s.note.clone()).collect();
+        let closes: Vec<_> = self.notes.keys().cloned().map(iced::window::close).collect();
+        self.notes.clear();
+        Task::batch(closes)
+    }
+
+    fn show(&mut self) -> Task<Message> {
+        if !self.hidden {
+            return Task::none();
+        }
+        self.hidden = false;
+        let mut tasks = Vec::new();
+        for note in std::mem::take(&mut self.stashed) {
+            let id = window::Id::unique();
+            tasks.push(Task::done(Message::NewLayerShell { settings: new_layer_settings(&note), id }));
+            tasks.push(Task::done(Message::RegisterNote(id, note)));
+        }
+        Task::batch(tasks)
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -213,6 +247,19 @@ impl App {
                 }
                 iced::window::close(id)
             }
+            Message::Ipc(cmd) => match cmd {
+                Command::New => Task::done(Message::NewNote),
+                Command::Hide => self.hide(),
+                Command::Show => self.show(),
+                Command::Toggle => {
+                    if self.hidden {
+                        self.show()
+                    } else {
+                        self.hide()
+                    }
+                }
+                Command::List => Task::none(), // reply assembled in ipc thread from a shared snapshot (v1: log)
+            },
             Message::NewNote => {
                 let note = self.make_note();
                 let _ = self.store.save(&note);
@@ -365,7 +412,11 @@ impl App {
             )) => Some(Message::LeftReleased(id)),
             _ => None,
         });
-        iced::Subscription::batch([keyboard, mouse])
+        iced::Subscription::batch([
+            keyboard,
+            mouse,
+            iced::Subscription::run(shypad::ipc::listen_stream).map(Message::Ipc),
+        ])
     }
 }
 
@@ -413,6 +464,12 @@ fn new_layer_settings(note: &Note) -> NewLayerShellSettings {
 }
 
 pub fn run() -> Result<(), iced_layershell::Error> {
+    if let Ok(path) = shypad::ipc::socket_path() {
+        if std::os::unix::net::UnixStream::connect(&path).is_ok() {
+            eprintln!("shypad: a daemon is already running (socket {} is live)", path.display());
+            std::process::exit(1);
+        }
+    }
     daemon(App::new, App::namespace, App::update, App::view)
         .style(App::style)
         .subscription(App::subscription)
