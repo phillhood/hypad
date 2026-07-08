@@ -55,6 +55,10 @@ pub struct App {
     hidden: bool,
     /// Notes stashed away while hidden, restored on show.
     stashed: Vec<Note>,
+    /// Active monitor's (width, height), queried once at startup. Used to keep
+    /// a dragged note's corner-anchored controls from moving off-screen —
+    /// see `geometry::clamp_position`.
+    monitor_size: (u32, u32),
 }
 
 #[to_layer_message(multi)]
@@ -114,6 +118,7 @@ impl App {
                 last_cursor: (0.0, 0.0),
                 hidden: false,
                 stashed: Vec::new(),
+                monitor_size: active_monitor_size(),
             },
             Task::batch(tasks),
         )
@@ -332,6 +337,13 @@ impl App {
                             origin,
                             (cursor.0 - grab.0, cursor.1 - grab.1),
                         );
+                        // Keep the note's corner-anchored controls reachable —
+                        // never let it settle past the screen's right/bottom edge.
+                        let (x, y) = geometry::clamp_position(
+                            (x, y),
+                            (s.note.width as u32, s.note.height as u32),
+                            self.monitor_size,
+                        );
                         s.note.x = x;
                         s.note.y = y;
                         s.drag = None;
@@ -382,7 +394,13 @@ impl App {
 
     fn view(&self, id: window::Id) -> Element<'_, Message> {
         match self.notes.get(&id) {
-            Some(state) => crate::note_view::note_chrome(state, id, self.last_cursor),
+            Some(state) => crate::note_view::note_chrome(
+                state,
+                id,
+                self.last_cursor,
+                &self.config,
+                self.monitor_size,
+            ),
             None => container(text("")).into(),
         }
     }
@@ -428,6 +446,35 @@ fn now_secs() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// The focused monitor's (width, height), queried once at startup via
+/// `hyprctl` (this project targets Hyprland for v1). Used only to keep
+/// dragged notes' corner controls on-screen — falls back to a common 1080p
+/// size if `hyprctl` isn't available or the output can't be parsed, which
+/// only means the clamp is a bit conservative/generous, never a hard failure.
+fn active_monitor_size() -> (u32, u32) {
+    const FALLBACK: (u32, u32) = (1920, 1080);
+
+    let Ok(output) = std::process::Command::new("hyprctl")
+        .args(["monitors", "-j"])
+        .output()
+    else {
+        return FALLBACK;
+    };
+    let Ok(monitors) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
+        return FALLBACK;
+    };
+    monitors
+        .as_array()
+        .and_then(|list| {
+            list.iter()
+                .find(|m| m.get("focused").and_then(|f| f.as_bool()) == Some(true))
+                .or_else(|| list.first())
+        })
+        .and_then(|m| Some((m.get("width")?.as_u64()?, m.get("height")?.as_u64()?)))
+        .map(|(w, h)| (w as u32, h as u32))
+        .unwrap_or(FALLBACK)
 }
 
 /// Like `Store::load_all`, but skips (and logs) any note file that fails to parse
