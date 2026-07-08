@@ -67,6 +67,7 @@ pub enum Message {
     Hover(window::Id, bool),
     CycleColor(window::Id),
     Delete(window::Id),
+    NewNote,
     DragStart(window::Id, (f32, f32)),
     DragMove(window::Id, (f32, f32)),
     DragEnd(window::Id),
@@ -111,6 +112,22 @@ impl App {
 
     fn namespace() -> String {
         "shypad".to_string()
+    }
+
+    fn make_note(&self) -> Note {
+        let (x, y) = geometry::cascade_position(self.notes.len(), (60, 60), 28, 8);
+        let now = now_secs();
+        Note {
+            id: uuid::Uuid::new_v4().to_string(),
+            x,
+            y,
+            width: self.config.default_width,
+            height: self.config.default_height,
+            color: self.config.default_color.clone(),
+            created: now,
+            modified: now,
+            body: String::new(),
+        }
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -195,6 +212,15 @@ impl App {
                     let _ = self.store.delete(&s.note.id);
                 }
                 iced::window::close(id)
+            }
+            Message::NewNote => {
+                let note = self.make_note();
+                let _ = self.store.save(&note);
+                let id = window::Id::unique();
+                Task::batch([
+                    Task::done(Message::NewLayerShell { settings: new_layer_settings(&note), id }),
+                    Task::done(Message::RegisterNote(id, note)),
+                ])
             }
             // Internal plumbing: always record the cursor, and while a drag is
             // active translate it into the real DragMove/ResizeMove message.

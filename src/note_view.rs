@@ -55,6 +55,9 @@ fn controls(state: &NoteState, id: window::Id, cursor: (f32, f32)) -> Element<'_
     let color_btn = button(text("●").size(13))
         .padding(4)
         .on_press(Message::CycleColor(id));
+    let new_btn = button(text("+").size(15))
+        .padding(4)
+        .on_press(Message::NewNote);
     let delete_btn = button(text("×").size(15))
         .padding(4)
         .on_press(Message::Delete(id));
@@ -65,7 +68,7 @@ fn controls(state: &NoteState, id: window::Id, cursor: (f32, f32)) -> Element<'_
     )
     .on_press(Message::DragStart(id, cursor));
 
-    let top_row = row![move_grip, color_btn, delete_btn].spacing(6);
+    let top_row = row![move_grip, color_btn, new_btn, delete_btn].spacing(6);
 
     // Resize grip: press starts a live resize (top-left anchor is fixed).
     let resize_grip = mouse_area(
