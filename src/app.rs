@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use iced::widget::{column, container, text};
+use iced::widget::{container, text};
 use iced::window;
 use iced::{Background, Border, Color, Element, Length, Task, Theme};
 use iced_layershell::build_pattern::daemon;
@@ -37,6 +37,8 @@ pub enum Message {
     WindowOpened(window::Id),
     WindowClosed(window::Id),
     RegisterNote(window::Id, Note),
+    ToggleTask(window::Id, usize),
+    OpenLink(String),
 }
 
 impl App {
@@ -81,13 +83,23 @@ impl App {
                 self.notes.remove(&id);
                 Task::none()
             }
+            Message::ToggleTask(id, line) => {
+                if let Some(state) = self.notes.get_mut(&id) {
+                    if let Ok(new_body) = shypad::markdown::toggle_task(&state.note.body, line) {
+                        state.note.body = new_body;
+                        let _ = self.store.save(&state.note); // errors logged, never fatal
+                    }
+                }
+                Task::none()
+            }
+            Message::OpenLink(_) => Task::none(),
             _ => Task::none(),
         }
     }
 
     fn view(&self, id: window::Id) -> Element<'_, Message> {
         match self.notes.get(&id) {
-            Some(state) => note_body(state),
+            Some(state) => note_body(state, id),
             None => container(text("")).into(),
         }
     }
@@ -136,10 +148,9 @@ fn new_layer_settings(note: &Note) -> NewLayerShellSettings {
     }
 }
 
-/// Placeholder body — replaced by render.rs in Task 5.
-fn note_body(state: &NoteState) -> Element<'_, Message> {
+fn note_body(state: &NoteState, id: window::Id) -> Element<'_, Message> {
     let fill = Color::from_rgba8(0xe8, 0xc7, 0x66, 0.5); // yellow@0.5 until color wiring lands
-    container(column![text(state.note.body.clone())].spacing(6))
+    container(crate::render::view_body(&state.note.body, id))
         .padding(16)
         .width(Length::Fill)
         .height(Length::Fill)

@@ -1,6 +1,7 @@
 //! shypad entry point: daemon by default, CLI client for subcommands.
 
 mod app;
+mod render;
 
 fn main() {
     // CLI dispatch is added in Task 9; for now always run the daemon.
