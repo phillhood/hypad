@@ -11,6 +11,7 @@ use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 use iced_layershell::to_layer_message;
 
 use shypad::config::Config;
+use shypad::geometry;
 use shypad::note::Note;
 use shypad::store::Store;
 
@@ -20,10 +21,25 @@ pub enum Mode {
     Edit,
 }
 
+/// An in-progress pointer drag on a note's grip.
+///
+/// `Move` is applied on release (live per-frame `MarginChange` oscillates when
+/// the surface moves under the pointer — see Task 1 verdict), so it carries the
+/// `origin` margins and fixed `grab` point plus the latest `cursor` for the
+/// live readout. `Resize` is applied live (the top-left anchor is fixed, so
+/// there's no feedback loop) and only needs the `start` size and `grab` point.
+#[derive(Debug, Clone, Copy)]
+pub enum DragKind {
+    Move { origin: (i32, i32), grab: (f32, f32), cursor: (f32, f32) },
+    Resize { start: (u32, u32), grab: (f32, f32) },
+}
+
 pub struct NoteState {
     pub note: Note,
     pub mode: Mode,
     pub editor: text_editor::Content,
+    pub hovered: bool,
+    pub drag: Option<DragKind>,
 }
 
 pub struct App {
@@ -31,6 +47,9 @@ pub struct App {
     store: Store,
     notes: BTreeMap<window::Id, NoteState>,
     last_press: Option<(window::Id, std::time::Instant)>,
+    /// Latest cursor position (surface-local) reported by the global mouse
+    /// subscription — seeds grip `on_press` messages that can't capture it.
+    last_cursor: (f32, f32),
 }
 
 #[to_layer_message(multi)]
@@ -45,6 +64,19 @@ pub enum Message {
     EnterEdit(window::Id),
     EditAction(window::Id, text_editor::Action),
     ExitEdit(window::Id),
+    Hover(window::Id, bool),
+    CycleColor(window::Id),
+    Delete(window::Id),
+    DragStart(window::Id, (f32, f32)),
+    DragMove(window::Id, (f32, f32)),
+    DragEnd(window::Id),
+    ResizeStart(window::Id, (f32, f32)),
+    ResizeMove(window::Id, (f32, f32)),
+    ResizeEnd(window::Id),
+    /// Internal plumbing: latest cursor position from the global subscription.
+    CursorMoved(window::Id, (f32, f32)),
+    /// Internal plumbing: left button released (ends an active drag/resize).
+    LeftReleased(window::Id),
 }
 
 impl App {
@@ -71,6 +103,7 @@ impl App {
                 store,
                 notes: BTreeMap::new(),
                 last_press: None,
+                last_cursor: (0.0, 0.0),
             },
             Task::batch(tasks),
         )
@@ -84,7 +117,10 @@ impl App {
         match message {
             Message::RegisterNote(id, note) => {
                 let editor = text_editor::Content::with_text(&note.body);
-                self.notes.insert(id, NoteState { note, mode: Mode::View, editor });
+                self.notes.insert(
+                    id,
+                    NoteState { note, mode: Mode::View, editor, hovered: false, drag: None },
+                );
                 Task::none()
             }
             Message::WindowClosed(id) => {
@@ -136,13 +172,141 @@ impl App {
                 }
                 Task::none()
             }
+            Message::Hover(id, hovered) => {
+                if let Some(s) = self.notes.get_mut(&id) {
+                    s.hovered = hovered;
+                }
+                Task::none()
+            }
+            Message::CycleColor(id) => {
+                if let Some(s) = self.notes.get_mut(&id) {
+                    let keys: Vec<&String> = self.config.palette.keys().collect();
+                    if !keys.is_empty() {
+                        let current =
+                            keys.iter().position(|k| **k == s.note.color).unwrap_or(0);
+                        s.note.color = keys[(current + 1) % keys.len()].clone();
+                        let _ = self.store.save(&s.note);
+                    }
+                }
+                Task::none()
+            }
+            Message::Delete(id) => {
+                if let Some(s) = self.notes.remove(&id) {
+                    let _ = self.store.delete(&s.note.id);
+                }
+                iced::window::close(id)
+            }
+            // Internal plumbing: always record the cursor, and while a drag is
+            // active translate it into the real DragMove/ResizeMove message.
+            Message::CursorMoved(id, cursor) => {
+                self.last_cursor = cursor;
+                if let Some(s) = self.notes.get(&id) {
+                    match s.drag {
+                        Some(DragKind::Move { .. }) => {
+                            return Task::done(Message::DragMove(id, cursor))
+                        }
+                        Some(DragKind::Resize { .. }) => {
+                            return Task::done(Message::ResizeMove(id, cursor))
+                        }
+                        None => {}
+                    }
+                }
+                Task::none()
+            }
+            Message::LeftReleased(id) => {
+                if let Some(s) = self.notes.get(&id) {
+                    match s.drag {
+                        Some(DragKind::Move { .. }) => {
+                            return Task::done(Message::DragEnd(id))
+                        }
+                        Some(DragKind::Resize { .. }) => {
+                            return Task::done(Message::ResizeEnd(id))
+                        }
+                        None => {}
+                    }
+                }
+                Task::none()
+            }
+            // MOVE = ON-RELEASE. Live per-frame MarginChange oscillates (Task 1
+            // verdict): the surface must stay put during the drag so the cursor
+            // frame is stable.
+            Message::DragStart(id, cursor) => {
+                if let Some(s) = self.notes.get_mut(&id) {
+                    s.drag = Some(DragKind::Move {
+                        origin: (s.note.x, s.note.y),
+                        grab: cursor,
+                        cursor,
+                    });
+                }
+                Task::none()
+            }
+            Message::DragMove(id, cursor) => {
+                // Record only — the view shows a "drop at (x,y)" readout; nothing moves yet.
+                if let Some(s) = self.notes.get_mut(&id) {
+                    if let Some(DragKind::Move { cursor: c, .. }) = &mut s.drag {
+                        *c = cursor;
+                    }
+                }
+                Task::none()
+            }
+            Message::DragEnd(id) => {
+                if let Some(s) = self.notes.get_mut(&id) {
+                    if let Some(DragKind::Move { origin, grab, cursor }) = s.drag {
+                        let (x, y) = geometry::drag_margins(
+                            origin,
+                            (cursor.0 - grab.0, cursor.1 - grab.1),
+                        );
+                        s.note.x = x;
+                        s.note.y = y;
+                        s.drag = None;
+                        let _ = self.store.save(&s.note);
+                        return Task::done(Message::MarginChange {
+                            id,
+                            margin: (y, 0, 0, x),
+                        }); // (top,right,bottom,left)
+                    }
+                    s.drag = None;
+                }
+                Task::none()
+            }
+            // RESIZE = LIVE (top-left anchor fixed → no feedback loop).
+            Message::ResizeStart(id, cursor) => {
+                if let Some(s) = self.notes.get_mut(&id) {
+                    s.drag = Some(DragKind::Resize {
+                        start: (s.note.width as u32, s.note.height as u32),
+                        grab: cursor,
+                    });
+                }
+                Task::none()
+            }
+            Message::ResizeMove(id, cursor) => {
+                if let Some(s) = self.notes.get_mut(&id) {
+                    if let Some(DragKind::Resize { start, grab }) = s.drag {
+                        let (w, h) = geometry::resize_dims(
+                            start,
+                            (cursor.0 - grab.0, cursor.1 - grab.1),
+                        );
+                        s.note.width = w as i32;
+                        s.note.height = h as i32;
+                        return Task::done(Message::SizeChange { id, size: (w, h) });
+                    }
+                }
+                Task::none()
+            }
+            Message::ResizeEnd(id) => {
+                if let Some(s) = self.notes.get_mut(&id) {
+                    s.drag = None;
+                    let _ = self.store.save(&s.note);
+                }
+                Task::none()
+            }
             _ => Task::none(),
         }
     }
 
     fn view(&self, id: window::Id) -> Element<'_, Message> {
         match self.notes.get(&id) {
-            Some(state) => crate::note_view::note_chrome(state, id),
+            Some(state) => crate::note_view::note_chrome(state, id, self.last_cursor),
             None => container(text("")).into(),
         }
     }
@@ -155,7 +319,7 @@ impl App {
     }
 
     fn subscription(&self) -> iced::Subscription<Message> {
-        iced::event::listen_with(|event, _status, id| {
+        let keyboard = iced::event::listen_with(|event, _status, id| {
             if let iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
                 key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
                 ..
@@ -165,7 +329,17 @@ impl App {
             } else {
                 None
             }
-        })
+        });
+        let mouse = iced::event::listen_with(|event, _status, id| match event {
+            iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                Some(Message::CursorMoved(id, (position.x, position.y)))
+            }
+            iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                iced::mouse::Button::Left,
+            )) => Some(Message::LeftReleased(id)),
+            _ => None,
+        });
+        iced::Subscription::batch([keyboard, mouse])
     }
 }
 
