@@ -5,6 +5,7 @@
 //! core UI-free keeps it fast to unit-test.
 
 pub mod config;
+pub mod geometry;
 pub mod markdown;
 pub mod note;
 pub mod store;
