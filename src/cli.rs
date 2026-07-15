@@ -1,10 +1,10 @@
 //! Thin CLI client: parse a subcommand and send it to the running daemon.
 
 use clap::{Parser, Subcommand};
-use shypad::ipc::{self, Command as IpcCmd};
+use hypad::ipc::{self, Command as IpcCmd};
 
 #[derive(Parser)]
-#[command(name = "shypad")]
+#[command(name = "hypad")]
 pub struct Cli {
     #[command(subcommand)]
     pub cmd: Option<Cmd>,
@@ -36,7 +36,7 @@ pub fn run(cmd: &Cmd) -> i32 {
             0
         }
         Err(e) => {
-            eprintln!("shypad: {e}");
+            eprintln!("hypad: {e}");
             1
         }
     }

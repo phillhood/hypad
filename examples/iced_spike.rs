@@ -74,7 +74,7 @@ enum Message {
 }
 
 fn namespace() -> String {
-    String::from("shypad")
+    String::from("hypad")
 }
 
 fn subscription(_: &Spike) -> iced::Subscription<Message> {
@@ -120,7 +120,7 @@ fn update(state: &mut Spike, message: Message) -> Task<Message> {
 
 fn view(state: &Spike) -> Element<'_, Message> {
     let body = column![
-        text("shypad").size(24),
+        text("hypad").size(24),
         text("grip-drag spike").size(13),
         text("drag the ⠿ grip and release to place me").size(12),
         text(match state.grab {

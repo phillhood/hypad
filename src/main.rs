@@ -1,4 +1,4 @@
-//! shypad entry point: daemon by default, CLI client for subcommands.
+//! hypad entry point: daemon by default, CLI client for subcommands.
 
 mod app;
 mod cli;
@@ -12,7 +12,7 @@ fn main() {
     match parsed.cmd {
         None => {
             if let Err(e) = app::run() {
-                eprintln!("shypad: {e}");
+                eprintln!("hypad: {e}");
                 std::process::exit(1);
             }
         }

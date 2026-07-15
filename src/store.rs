@@ -7,11 +7,11 @@ use anyhow::{Context, Result};
 
 use crate::note::Note;
 
-/// Default notes directory: `$XDG_DATA_HOME/shypad/notes` (typically
-/// `~/.local/share/shypad/notes`).
+/// Default notes directory: `$XDG_DATA_HOME/hypad/notes` (typically
+/// `~/.local/share/hypad/notes`).
 pub fn default_notes_dir() -> Result<PathBuf> {
     let data = dirs::data_dir().context("could not determine XDG data dir")?;
-    Ok(data.join("shypad").join("notes"))
+    Ok(data.join("hypad").join("notes"))
 }
 
 /// Reads and writes notes as one markdown file per note under `dir`.

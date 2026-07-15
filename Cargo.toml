@@ -1,17 +1,17 @@
 [package]
-name = "shypad"
+name = "hypad"
 version = "0.1.0"
 edition = "2021"
 description = "Lightweight, glassy Wayland-native markdown sticky notes for Hyprland"
 license = "MIT"
-repository = "https://github.com/phillhood/shypad"
+repository = "https://github.com/phillhood/hypad"
 
 [lib]
-name = "shypad"
+name = "hypad"
 path = "src/lib.rs"
 
 [[bin]]
-name = "shypad"
+name = "hypad"
 path = "src/main.rs"
 
 [dependencies]

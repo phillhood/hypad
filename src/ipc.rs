@@ -41,7 +41,7 @@ pub fn socket_path() -> Result<PathBuf> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .context("XDG_RUNTIME_DIR not set")?;
-    Ok(dir.join("shypad.sock"))
+    Ok(dir.join("hypad.sock"))
 }
 
 use std::io::{BufRead, BufReader, Write};

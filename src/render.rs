@@ -4,9 +4,10 @@ use iced::widget::{checkbox, column, container, rich_text, span, text};
 use iced::{window, Color, Element, Font};
 
 use crate::app::Message;
-use shypad::markdown::{parse, Block, Span};
+use hypad::markdown::{parse, Block, Span};
 
 /// A leading indent (in spaces) for bullets/tasks, so nested items read correctly.
+#[allow(dead_code)]
 pub fn indent_px(spaces: usize) -> f32 {
     (spaces as f32) * 8.0
 }

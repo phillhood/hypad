@@ -1,4 +1,4 @@
-//! The shypad daemon: one iced_layershell process owning every note surface.
+//! The hypad daemon: one iced_layershell process owning every note surface.
 
 use std::collections::BTreeMap;
 
@@ -10,11 +10,11 @@ use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer, NewLayerSh
 use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 use iced_layershell::to_layer_message;
 
-use shypad::config::Config;
-use shypad::geometry;
-use shypad::ipc::Command;
-use shypad::note::Note;
-use shypad::store::Store;
+use hypad::config::Config;
+use hypad::geometry;
+use hypad::ipc::Command;
+use hypad::note::Note;
+use hypad::store::Store;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -94,7 +94,7 @@ pub enum Message {
 impl App {
     fn new() -> (Self, Task<Message>) {
         let config = Config::load().unwrap_or_default();
-        let store = Store::new(shypad::store::default_notes_dir().expect("data dir"));
+        let store = Store::new(hypad::store::default_notes_dir().expect("data dir"));
         let notes = load_notes_lenient(&store);
 
         // One NewLayerShell per existing note.
@@ -125,7 +125,7 @@ impl App {
     }
 
     fn namespace() -> String {
-        "shypad".to_string()
+        "hypad".to_string()
     }
 
     fn make_note(&self) -> Note {
@@ -185,7 +185,7 @@ impl App {
             }
             Message::ToggleTask(id, line) => {
                 if let Some(state) = self.notes.get_mut(&id) {
-                    if let Ok(new_body) = shypad::markdown::toggle_task(&state.note.body, line) {
+                    if let Ok(new_body) = hypad::markdown::toggle_task(&state.note.body, line) {
                         state.note.body = new_body;
                         let _ = self.store.save(&state.note); // errors logged, never fatal
                     }
@@ -436,7 +436,7 @@ impl App {
         iced::Subscription::batch([
             keyboard,
             mouse,
-            iced::Subscription::run(shypad::ipc::listen_stream).map(Message::Ipc),
+            iced::Subscription::run(hypad::ipc::listen_stream).map(Message::Ipc),
         ])
     }
 }
@@ -492,7 +492,7 @@ fn load_notes_lenient(store: &Store) -> Vec<Note> {
         }
         match std::fs::read_to_string(&path).ok().and_then(|s| Note::from_markdown(&s).ok()) {
             Some(note) => notes.push(note),
-            None => eprintln!("shypad: skipping unparseable note {}", path.display()),
+            None => eprintln!("hypad: skipping unparseable note {}", path.display()),
         }
     }
     notes.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.id.cmp(&b.id)));
@@ -514,9 +514,9 @@ fn new_layer_settings(note: &Note) -> NewLayerShellSettings {
 }
 
 pub fn run() -> Result<(), iced_layershell::Error> {
-    if let Ok(path) = shypad::ipc::socket_path() {
+    if let Ok(path) = hypad::ipc::socket_path() {
         if std::os::unix::net::UnixStream::connect(&path).is_ok() {
-            eprintln!("shypad: a daemon is already running (socket {} is live)", path.display());
+            eprintln!("hypad: a daemon is already running (socket {} is live)", path.display());
             std::process::exit(1);
         }
     }

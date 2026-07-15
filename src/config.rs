@@ -1,4 +1,4 @@
-//! User configuration parsed from `~/.config/shypad/config.toml`.
+//! User configuration parsed from `~/.config/hypad/config.toml`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -56,10 +56,10 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Path to the config file (`$XDG_CONFIG_HOME/shypad/config.toml`).
+    /// Path to the config file (`$XDG_CONFIG_HOME/hypad/config.toml`).
     pub fn default_path() -> Result<PathBuf> {
         let dir = dirs::config_dir().context("could not determine XDG config dir")?;
-        Ok(dir.join("shypad").join("config.toml"))
+        Ok(dir.join("hypad").join("config.toml"))
     }
 
     /// Load config from the default path, returning defaults when the file is absent.

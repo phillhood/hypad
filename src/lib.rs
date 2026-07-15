@@ -1,4 +1,4 @@
-//! shypad — lightweight, glassy Wayland-native markdown sticky notes.
+//! hypad — lightweight, glassy Wayland-native markdown sticky notes.
 //!
 //! The crate is a pure, toolkit-agnostic core (note model, storage, config,
 //! markdown parsing) with an Iced + layer-shell UI layer on top. Keeping the

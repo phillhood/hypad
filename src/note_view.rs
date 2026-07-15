@@ -3,8 +3,8 @@
 use iced::widget::{button, container, mouse_area, row, stack, text, text_editor};
 use iced::{alignment, window, Background, Border, Color, Element, Length};
 
-use shypad::config::Config;
-use shypad::geometry;
+use hypad::config::Config;
+use hypad::geometry;
 
 use crate::app::{DragKind, Message, Mode, NoteState};
 
